@@ -55,38 +55,68 @@ class CLIWorker(QThread):
 
     def run(self):
         try:
+            def _in_current_env() -> bool:
+                # If the GUI was launched from inside the target conda env, avoid `conda run`
+                # (it can trigger macOS OpenMP duplicate runtime aborts).
+                return (os.environ.get("CONDA_DEFAULT_ENV") == self.conda_env)
+
+            def _python_cmd(*args: str):
+                if _in_current_env():
+                    return [sys.executable, *args]
+                return ["conda", "run", "--no-capture-output", "-n", self.conda_env, "python", *args]
+
+            env = os.environ.copy()
+            env["PYTHONUNBUFFERED"] = "1"
+            # Fallback for macOS OpenMP conflicts (prevents false "missing torch" failures)
+            env.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+            # nnU-Net expects these environment variables to exist even for inference.
+            # We set them to per-user cache folders by default.
+            nnunet_base = Path.home() / ".config" / "chronoroot" / "nnunet"
+            nnunet_raw = nnunet_base / "nnUNet_raw"
+            nnunet_preprocessed = nnunet_base / "nnUNet_preprocessed"
+            nnunet_results = nnunet_base / "nnUNet_results"
+            nnunet_raw.mkdir(parents=True, exist_ok=True)
+            nnunet_preprocessed.mkdir(parents=True, exist_ok=True)
+            nnunet_results.mkdir(parents=True, exist_ok=True)
+            env.setdefault("nnUNet_raw", str(nnunet_raw))
+            env.setdefault("nnUNet_preprocessed", str(nnunet_preprocessed))
+            env.setdefault("nnUNet_results", str(nnunet_results))
+
             # Test if there is a torch installation in the conda env
             if not self.postprocess_only:
-                test_cmd = [
-                    "conda", "run", "--no-capture-output", "-n", self.conda_env,
-                    "python", "-c", "import torch; print(torch.__version__)"
-                ]
+                test_cmd = _python_cmd("-c", "import torch; print(torch.__version__)")
                 test_process = subprocess.Popen(
                     test_cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    text=True
+                    text=True,
+                    env=env
                 )
                 stdout, stderr = test_process.communicate()
                 if test_process.returncode != 0:
                     self.error.emit(str(self.input_path), 
-                                    f"Conda environment '{self.conda_env}' is missing PyTorch. \nYou are running in monitor mode only.\nInstall the full ChronoRoot application to enable segmentation.")
+                                    "Conda environment '{env}' failed to import PyTorch.\n"
+                                    "You are running in monitor mode only.\n\n"
+                                    "Details:\n"
+                                    "stdout:\n{out}\n\nstderr:\n{err}\n".format(
+                                        env=self.conda_env,
+                                        out=(stdout or "").strip(),
+                                        err=(stderr or "").strip()
+                                    ))
                     return 
             
             folder_name = self.input_path.name
             op_type = "Postprocessing" if self.postprocess_only else "Segmentation"
             self.progress.emit(str(self.input_path), f"Starting {op_type}...")
 
-            env = os.environ.copy()
-            env["PYTHONUNBUFFERED"] = "1"
-            cmd = [
-                "conda", "run", "--no-capture-output", "-n", self.conda_env,
-                "python", "cli.py",
+            cmd = _python_cmd(
+                "cli.py",
                 str(self.input_path),
                 "--model", self.model,
                 "--alpha", str(self.alpha),
                 "--device", getattr(self, "device", "auto")
-            ]
+            )
 
             if self.postprocess_only:
                 cmd.append("--postprocess-only")

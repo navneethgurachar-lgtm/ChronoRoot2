@@ -60,8 +60,10 @@ Usage:
     
     # Required Arguments
     parser.add_argument('input', help='Input folder containing PNG images.')
-    parser.add_argument('--model', '-m', required=True, choices=available_models,
-                        help='Pre-trained model to use. Folders must exist in models/')
+    parser.add_argument(
+        '--model', '-m', required=True,
+        help='Pre-trained model to use (case-insensitive). Must match a folder in models/.'
+    )
 
     # Processing Parameters
     proc_group = parser.add_argument_group('Processing Parameters')
@@ -82,6 +84,19 @@ Usage:
     exec_group.add_argument('--resume', action='store_true', help='Resume from metadata state.')
 
     args = parser.parse_args()
+
+    # Resolve model name case-insensitively to match on-disk folder names
+    if not available_models:
+        print("Error: No models found in the local models/ directory. Run ./download_weights.sh first.")
+        sys.exit(1)
+
+    model_map = {m.lower(): m for m in available_models}
+    requested = (args.model or "").strip()
+    resolved = model_map.get(requested.lower())
+    if resolved is None:
+        print(f"Error: Unknown model '{requested}'. Available models: {available_models}")
+        sys.exit(2)
+    args.model = resolved
 
     input_path = Path(args.input).resolve()
     if not input_path.exists():

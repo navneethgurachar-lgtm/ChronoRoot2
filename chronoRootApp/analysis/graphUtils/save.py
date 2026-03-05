@@ -58,7 +58,8 @@ def saveGraph(graph, conf, image_name):
     return
 
 
-def saveProps(image_name, frame_number, graph, csv_writer, number_lateral_roots, hypocotyl_length):
+def saveProps(image_name, frame_number, graph, csv_writer, number_lateral_roots, hypocotyl_length,
+              leaf_area_px=0, leaf_area_mm2=0.0):
     """
     Extract and save measurements from the graph to CSV.
     
@@ -95,11 +96,13 @@ def saveProps(image_name, frame_number, graph, csv_writer, number_lateral_roots,
             lateral_roots_length, 
             number_lateral_roots, 
             total_length,
-            hypocotyl_length
+            hypocotyl_length,
+            leaf_area_px,
+            leaf_area_mm2
         ]
     else:
         # No valid graph - write zeros
-        row = [image_name, frame_number, 0, 0, 0, 0, 0]
+        row = [image_name, frame_number, 0, 0, 0, 0, 0, leaf_area_px, leaf_area_mm2]
     
     csv_writer.writerow(row)
     return

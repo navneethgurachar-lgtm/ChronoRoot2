@@ -148,7 +148,21 @@ def generate_root_atlases(save_path, days, timestep, canvas_shape, center_coords
     all_frames_list = []
     set_of_atlases = []
 
-    for day in days:
+    # Accept GUI inputs like "" or "1, 3, " by filtering empties.
+    cleaned_days = []
+    for d in (days or []):
+        if d is None:
+            continue
+        ds = str(d).strip()
+        if ds == "":
+            continue
+        cleaned_days.append(ds)
+
+    if not cleaned_days:
+        # No valid days provided; skip convex hull analysis gracefully.
+        return [], pd.DataFrame()
+
+    for day in cleaned_days:
         day = int(day)
         
         # Reset Atlases for the new day

@@ -413,6 +413,16 @@ def dataWork(df, first_day, last_day):
     # Extract datetime components from image filename
     datetime_strings = df['Img'].str.extract(r'(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})')
     datetime_strings.columns = ['Year', 'Month', 'Day', 'Hour', 'Minute']
+
+    # If parsing fails for some rows, you'll get NaNs. Drop those rows rather than crashing.
+    valid_mask = ~datetime_strings.isna().any(axis=1)
+    if not valid_mask.all():
+        df = df.loc[valid_mask].reset_index(drop=True)
+        datetime_strings = datetime_strings.loc[valid_mask].reset_index(drop=True)
+
+    if df.empty:
+        return pd.DataFrame()
+
     datetime_strings = datetime_strings.astype(int)
 
     df = df.drop(['Img'], axis=1)
