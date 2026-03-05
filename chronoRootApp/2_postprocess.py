@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """
 
 from analysis.dataWork import dataWork
-from analysis.qr import qr_detect, get_pixel_size, load_path
+from analysis.utils.fileUtilities import loadPath as load_path
 from analysis.report import plot_individual_plant
 from analysis.lateral_angles import getAngles
 from analysis.utils.fileUtilities import convertFromPathSafe
@@ -25,6 +25,15 @@ import json
 import os 
 import pandas as pd
 import argparse
+
+def _is_valid_dir(path: str) -> bool:
+    """Return True for real directories, excluding macOS dotfiles like .DS_Store."""
+    if not path:
+        return False
+    name = os.path.basename(path)
+    if name.startswith("."):
+        return False
+    return os.path.isdir(path)
 
 if __name__ == "__main__": 
     parser = argparse.ArgumentParser(description='ChronoRoot Post-processing')
@@ -34,17 +43,17 @@ if __name__ == "__main__":
     analysis = os.path.join(conf['MainFolder'], 'Analysis')
 
     # 'varieties' are just directory paths now
-    experiment_dirs = load_path(analysis, '*')
+    experiment_dirs = [p for p in load_path(analysis, '*') if _is_valid_dir(p)]
 
     print('Post processing started.')
     
     # --- Cleanup Phase ---
     for exp_dir in experiment_dirs:
-        rpis = load_path(exp_dir, '*')
+        rpis = [p for p in load_path(exp_dir, '*') if _is_valid_dir(p)]
         for rpi in rpis:
-            cams = load_path(rpi, '*')
+            cams = [p for p in load_path(rpi, '*') if _is_valid_dir(p)]
             for cam in cams:
-                plants = load_path(cam, '*')
+                plants = [p for p in load_path(cam, '*') if _is_valid_dir(p)]
                 for plant in plants:
                     results = load_path(plant, '*')
                     if len(results) == 0:
@@ -54,11 +63,11 @@ if __name__ == "__main__":
     for exp_dir in experiment_dirs:
         print(f'Processing Experiment: {convertFromPathSafe(exp_dir)}')
                 
-        rpis = load_path(exp_dir, '*')
+        rpis = [p for p in load_path(exp_dir, '*') if _is_valid_dir(p)]
         for rpi in rpis:
-            cams = load_path(rpi, '*')
+            cams = [p for p in load_path(rpi, '*') if _is_valid_dir(p)]
             for cam in cams:
-                plants = load_path(cam, '*')
+                plants = [p for p in load_path(cam, '*') if _is_valid_dir(p)]
                 
                 if len(plants) == 0:
                     continue
@@ -85,6 +94,16 @@ if __name__ == "__main__":
                     if not conf.get('videoHasQRbutton', True):
                         pixel_size = float(conf['knownDistance']) / float(conf['pixelDistance'])
                     else:
+                        # QR calibration is optional; import only when needed.
+                        try:
+                            from analysis.qr import qr_detect, get_pixel_size
+                        except Exception as e:
+                            raise RuntimeError(
+                                "QR calibration requested, but required dependency is missing.\n"
+                                "Either disable 'Video has QR codes' and use manual calibration, "
+                                "or install pyzbar/zbar support.\n\n"
+                                f"Details: {e}"
+                            )
                         image_path = metadata['ImagePath']
                         images = load_path(image_path, '*.png')
                         pixel_size = 0.04 # Default

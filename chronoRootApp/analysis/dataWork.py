@@ -14,6 +14,33 @@ from scipy import signal
 import json
 import warnings
 
+def _extract_date_str_from_filename(name: str) -> str | None:
+    """
+    Extract a timestamp string from ChronoRoot-style filenames.
+
+    Preferred pattern (commonly used in this project):
+      ...-dYYYY-MM-DD-tHH-MM-SS...
+
+    Returns a string formatted as: YYYY-MM-DD-HH:MM (to match downstream expectations),
+    or None if no known pattern is found.
+    """
+    if not isinstance(name, str):
+        return None
+
+    # Most reliable: explicit dYYYY-MM-DD-tHH-MM...
+    m = re.search(r'd(\d{4})-(\d{2})-(\d{2})-t(\d{2})-(\d{2})', name)
+    if m:
+        y, mo, d, hh, mm = m.groups()
+        return f"{y}-{mo}-{d}-{hh}:{mm}"
+
+    # Fallback: if filename starts with YYYY-MM-DD-HH-MM (no d/t markers)
+    m2 = re.search(r'(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})', name)
+    if m2:
+        y, mo, d, hh, mm = m2.groups()
+        return f"{y}-{mo}-{d}-{hh}:{mm}"
+
+    return None
+
 def dataWork(conf, pfile, folder, N_exp = None, debug=False, time_tolerance=0.5):
     """
     Process root measurement data.
@@ -48,18 +75,34 @@ def dataWork(conf, pfile, folder, N_exp = None, debug=False, time_tolerance=0.5)
         data['HypocotylLength'] = 0.0
     
     # Read info from the filename
-    dates = []
-    for i in range(0,N):
+    dates: list[str | None] = []
+    for i in range(N):
         name = data['FileName'][i]
-        nums = re.findall(r'\d+', name)
-        if len(nums) < 5:
-            warnings.warn(f"Cannot parse date from filename: {name}")
-            continue
-        date = nums[0] + '-' + nums[1] + '-' + nums[2] + '-' + nums[3] + ':' + nums[4] 
-        dates.append(date)
+        dates.append(_extract_date_str_from_filename(name))
 
     data.insert(data.shape[1], 'Date', dates)
-    data['Date'] = pd.to_datetime(data['Date'], format='%Y-%m-%d-%H:%M')
+    data['Date'] = pd.to_datetime(data['Date'], format='%Y-%m-%d-%H:%M', errors='coerce')
+
+    # If parsing fails (e.g., filenames like "frame_0001.png" or leading digits like "P2C3"),
+    # fall back to constructing a synthetic timeline from Frame (preferred) or row order.
+    if data['Date'].isna().all():
+        timeStep = conf['timeStep']
+        base = pd.Timestamp("1970-01-01 00:00:00")
+        if 'Frame' in data.columns:
+            data['Date'] = base + pd.to_timedelta(data['Frame'].astype(int) * timeStep, unit='m')
+        else:
+            data['Date'] = base + pd.to_timedelta(np.arange(len(data)) * timeStep, unit='m')
+    elif data['Date'].isna().any():
+        # Fill any missing timestamps using Frame/index with the experiment's timeStep.
+        timeStep = conf['timeStep']
+        base = data['Date'].dropna().min()
+        if 'Frame' in data.columns:
+            data.loc[data['Date'].isna(), 'Date'] = base + pd.to_timedelta(
+                data.loc[data['Date'].isna(), 'Frame'].astype(int) * timeStep, unit='m'
+            )
+        else:
+            missing_idx = np.where(data['Date'].isna())[0]
+            data.loc[data['Date'].isna(), 'Date'] = base + pd.to_timedelta(missing_idx * timeStep, unit='m')
     
     # Sort by date first
     data = data.sort_values(by=['Date'])

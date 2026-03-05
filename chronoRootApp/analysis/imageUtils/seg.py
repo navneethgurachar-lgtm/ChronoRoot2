@@ -103,7 +103,18 @@ def get_roi_bounding_box(mask, padding=5):
 
 def extract_root_segmentation(segmentation_path, roi_bounds, current_root_base, fixed_seed_position):
     # Load segmentation and crop to region of interest
-    multi_class_mask = cv2.imread(segmentation_path, 0)[roi_bounds[0]:roi_bounds[1], roi_bounds[2]:roi_bounds[3]]
+    multi_class_mask_full = cv2.imread(segmentation_path, 0)
+    if multi_class_mask_full is None:
+        raise FileNotFoundError(f"Could not read segmentation mask: {segmentation_path}")
+    multi_class_mask_full = multi_class_mask_full[roi_bounds[0]:roi_bounds[1], roi_bounds[2]:roi_bounds[3]]
+
+    # Leaf/plant area metrics are computed from the raw cropped multi-class mask
+    # (before we zero-out pixels above the seed point for root-only processing).
+    leaf_area_px = int(np.sum(multi_class_mask_full == 5))
+    plant_area_px = int(np.sum(multi_class_mask_full > 0))
+
+    # Work on a copy for root/hypocotyl extraction
+    multi_class_mask = multi_class_mask_full.copy()
     
     # Extract hypocotyl length
     hypocotyl_skeleton, hypocotyl_length = extract_hypocotyl_length(multi_class_mask)
@@ -131,7 +142,7 @@ def extract_root_segmentation(segmentation_path, roi_bounds, current_root_base, 
     components_by_area = [(cv2.contourArea(component), component) for component in connected_components]
     
     if len(components_by_area) == 0:
-        return binary_mask, hypocotyl_skeleton, hypocotyl_length, False
+        return binary_mask, hypocotyl_skeleton, hypocotyl_length, False, leaf_area_px, plant_area_px
     
     # Sort components by area (largest first)
     components_by_area.sort(key=lambda x: x[0], reverse=True)
@@ -152,10 +163,10 @@ def extract_root_segmentation(segmentation_path, roi_bounds, current_root_base, 
             cv2.drawContours(component_mask, [component], -1, 255, -1)
             filtered_mask = cv2.bitwise_and(component_mask, binary_mask.copy())
             
-            return filtered_mask, hypocotyl_skeleton, hypocotyl_length, True
+            return filtered_mask, hypocotyl_skeleton, hypocotyl_length, True, leaf_area_px, plant_area_px
     
     # No component found near root base
-    return binary_mask, hypocotyl_skeleton, hypocotyl_length, False
+    return binary_mask, hypocotyl_skeleton, hypocotyl_length, False, leaf_area_px, plant_area_px
 
 def extract_hypocotyl_length(multi_class_mask):
     # Filter Mask for Hypocotyls (Class 4)

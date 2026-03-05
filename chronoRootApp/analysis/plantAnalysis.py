@@ -85,6 +85,17 @@ def plantAnalysis(conf, replicate=False):
     # Create output folders and save metadata
     output_folders = createSaveFolder(conf)
     conf['folders'] = output_folders
+
+    # Compute pixel size (mm/pixel) from manual calibration fields if available.
+    # This enables reporting LeafArea_mm2 directly in Results_raw.csv.
+    try:
+        known_mm = float(conf.get('knownDistance', 0) or 0)
+        pixels = float(conf.get('pixelDistance', 0) or 0)
+        if known_mm > 0 and pixels > 0:
+            conf['pixel_size'] = known_mm / pixels
+    except Exception:
+        pass
+
     conf = saveMetadata(roi_bounds, current_root_base, conf)
     
     total_frames = len(images)
@@ -99,7 +110,11 @@ def plantAnalysis(conf, replicate=False):
     
     with open(measurements_file, 'w+') as csv_file:
         csv_writer = csv.writer(csv_file)
-        header = ['FileName', 'Frame', 'MainRootLength', 'LateralRootsLength', 'NumberOfLateralRoots', 'TotalLength', 'HypocotylLength']
+        header = [
+            'FileName', 'Frame',
+            'MainRootLength', 'LateralRootsLength', 'NumberOfLateralRoots', 'TotalLength', 'HypocotylLength',
+            'LeafArea_px', 'LeafArea_mm2'
+        ]
         csv_writer.writerow(header)
         
         # ====================================================================
@@ -121,7 +136,7 @@ def plantAnalysis(conf, replicate=False):
             
             # Try to extract root segmentation
             try:
-                root_mask, hypocotyl_skeleton, hypocotyl_length, found_root = extract_root_segmentation(
+                root_mask, hypocotyl_skeleton, hypocotyl_length, found_root, leaf_area_px, _plant_area_px = extract_root_segmentation(
                     segmentation_paths[frame_idx], 
                     roi_bounds, 
                     current_root_base,
@@ -130,7 +145,9 @@ def plantAnalysis(conf, replicate=False):
                 
                 if not found_root:
                     frame_name = getImgName(images[frame_idx], conf)
-                    saveProps(frame_name, frame_idx, False, csv_writer, 0, 0)
+                    px = float(conf.get('pixel_size', 0) or 0)
+                    leaf_area_mm2 = float(leaf_area_px) * (px ** 2) if px > 0 else 0.0
+                    saveProps(frame_name, frame_idx, False, csv_writer, 0, 0, leaf_area_px, leaf_area_mm2)
                     saveImages(conf, images, frame_idx, root_mask, None, None, None)
                     frame_errors.append(0)
                     continue
@@ -140,13 +157,15 @@ def plantAnalysis(conf, replicate=False):
                                 
                 if not is_valid_skeleton:
                     frame_name = getImgName(images[frame_idx], conf)
-                    saveProps(frame_name, frame_idx, False, csv_writer, 0, 0)
+                    px = float(conf.get('pixel_size', 0) or 0)
+                    leaf_area_mm2 = float(leaf_area_px) * (px ** 2) if px > 0 else 0.0
+                    saveProps(frame_name, frame_idx, False, csv_writer, 0, 0, leaf_area_px, leaf_area_mm2)
                     saveImages(conf, images, frame_idx, root_mask, None, None, None)
                     frame_errors.append(0)
                     continue
             except Exception as e:
                 frame_name = getImgName(images[frame_idx], conf)
-                saveProps(frame_name, frame_idx, False, csv_writer, 0, 0)
+                saveProps(frame_name, frame_idx, False, csv_writer, 0, 0, 0, 0.0)
                 saveImages(conf, images, frame_idx, root_mask, None, None, None)
                 frame_errors.append(0)
                 continue
@@ -164,7 +183,7 @@ def plantAnalysis(conf, replicate=False):
                 rsml_tree, lateral_root_count = createTree(conf, frame_idx, images, graph, skeleton, skeleton_overlay)
             except Exception as e:
                 frame_name = getImgName(images[frame_idx], conf)
-                saveProps(frame_name, frame_idx, False, csv_writer, 0, 0)
+                saveProps(frame_name, frame_idx, False, csv_writer, 0, 0, 0, 0.0)
                 saveImages(conf, images, frame_idx, root_mask, None, None, None)
                 frame_errors.append(0)
                 continue
@@ -203,7 +222,16 @@ def plantAnalysis(conf, replicate=False):
         saveImages(conf, images, growth_start_frame, initial_root_mask, initial_graph, initial_skeleton_overlay, initial_hypocotyl_skeleton)
         saveGraph(initial_graph, conf, frame_name)
         saveRSML(initial_rsml, conf, frame_name)
-        saveProps(frame_name, growth_start_frame, initial_graph, csv_writer, initial_lateral_count, initial_hypocotyl_length)
+        # Leaf area for the initialization frame (computed during the phase-1 loop)
+        try:
+            _leaf_px_init = leaf_area_px
+        except Exception:
+            _leaf_px_init = 0
+        px = float(conf.get('pixel_size', 0) or 0)
+        leaf_area_mm2 = float(_leaf_px_init) * (px ** 2) if px > 0 else 0.0
+        saveProps(frame_name, growth_start_frame, initial_graph, csv_writer,
+                  initial_lateral_count, initial_hypocotyl_length,
+                  _leaf_px_init, leaf_area_mm2)
         
         # ====================================================================
         # PHASE 2: Track growth over time
@@ -227,7 +255,7 @@ def plantAnalysis(conf, replicate=False):
             
             frame_failed = False
             
-            new_root_mask, new_hypocotyl_skeleton, new_hypocotyl_length, found_root = extract_root_segmentation(
+            new_root_mask, new_hypocotyl_skeleton, new_hypocotyl_length, found_root, leaf_area_px, _plant_area_px = extract_root_segmentation(
                 segmentation_paths[frame_idx],
                 roi_bounds,
                 current_root_base,
@@ -338,7 +366,11 @@ def plantAnalysis(conf, replicate=False):
             saveImages(conf, images, frame_idx, current_root_mask, current_graph, current_skeleton_overlay, current_hypocotyl_skeleton)
             saveGraph(current_graph, conf, frame_name)
             saveRSML(current_rsml, conf, frame_name)
-            saveProps(frame_name, frame_idx, current_graph, csv_writer, current_lateral_count, current_hypocotyl_length)
+            px = float(conf.get('pixel_size', 0) or 0)
+            leaf_area_mm2 = float(leaf_area_px) * (px ** 2) if px > 0 else 0.0
+            saveProps(frame_name, frame_idx, current_graph, csv_writer,
+                      current_lateral_count, current_hypocotyl_length,
+                      leaf_area_px, leaf_area_mm2)
         
         print('\n\nGrowth tracking complete')
         print('Saving outputs...')

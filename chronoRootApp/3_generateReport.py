@@ -20,8 +20,15 @@ from analysis.report import (
 
 from analysis.fourier_analysis import makeFourierPlots
 from analysis.lateral_angles import makeLateralAnglesPlots, plotLateralAnglesOnTop
-from analysis.fpca_analysis import performFPCA
 from analysis.utils.fileUtilities import convertToPathSafe, convertFromPathSafe
+
+def _is_valid_dir(path: str) -> bool:
+    if not path:
+        return False
+    name = os.path.basename(path)
+    if name.startswith("."):
+        return False
+    return os.path.isdir(path)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='ChronoRoot: Report Generation')
@@ -31,7 +38,7 @@ if __name__ == "__main__":
     conf = json.load(open(args.config, 'r'))
     
     analysis_folder = os.path.join(conf['MainFolder'], 'Analysis')
-    experiments = utils.load_paths(analysis_folder, '*')
+    experiments = [p for p in utils.load_paths(analysis_folder, '*') if _is_valid_dir(p)]
 
     reportPath = os.path.join(conf['MainFolder'], 'Report')
     utils.ensure_directory(reportPath)
@@ -175,7 +182,21 @@ if __name__ == "__main__":
     generateTableTemporal(conf, all_data)
     
     if conf['doFPCA']:
-        performFPCA(args.config)
+        try:
+            # FPCA requires optional dependency `scikit-fda` (import name: skfda).
+            # Import lazily so report generation can still run without it.
+            from analysis.fpca_analysis import performFPCA
+            performFPCA(args.config)
+        except ModuleNotFoundError as e:
+            missing = getattr(e, "name", None) or str(e)
+            print(
+                "\n[WARN] FPCA requested but dependency is missing. "
+                "Skipping FPCA step.\n"
+                f"Details: {missing}\n"
+                "Fix options:\n"
+                "  - Uncheck 'Perform Functional PCA on time series' in the GUI, or\n"
+                "  - Install scikit-fda (e.g., `pip install scikit-fda` or `conda install -c conda-forge scikit-fda`).\n"
+            )
     
     if conf['doConvex'] and not convex_hull_df.empty:
         convex_hull_df.to_csv(os.path.join(reportPath, 'Convex_Hull_Data.csv'), index=False)
@@ -187,10 +208,16 @@ if __name__ == "__main__":
             convex_hull.analyze_hull_statistics(conf, convex_hull_df, param)
 
     if conf['doFourier']:
-        makeFourierPlots(conf)
+        try:
+            makeFourierPlots(conf)
+        except Exception as e:
+            print(f"\n[WARN] Fourier analysis failed (skipping). Details: {e}\n")
     
     if conf['doLateralAngles']:
-        makeLateralAnglesPlots(conf)
-        plotLateralAnglesOnTop(conf)
+        try:
+            makeLateralAnglesPlots(conf)
+            plotLateralAnglesOnTop(conf)
+        except Exception as e:
+            print(f"\n[WARN] Lateral angles analysis failed (skipping). Details: {e}\n")
 
     print("Report generation finished.")
